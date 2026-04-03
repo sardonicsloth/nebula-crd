@@ -1,5 +1,9 @@
 namespace: nebula
 
+# Set to true for OpenShift (creates SCC ClusterRole/Binding)
+# Set to false for vanilla Kubernetes/k3s
+openshift: true
+
 nebula:
   version: "1.9.5"
   image: debian:bookworm-slim

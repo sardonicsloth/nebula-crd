@@ -67,6 +67,7 @@ Or with ArgoCD — point an Application at this chart.
 | Key | Default | Description |
 |-----|---------|-------------|
 | `namespace` | `nebula` | Namespace for all resources |
+| `openshift` | `true` | Set to `false` for vanilla k8s/k3s (skips SCC resources) |
 | `nebula.version` | `1.9.5` | Nebula binary version to download |
 | `nebula.image` | `debian:bookworm-slim` | Base image for init + main containers |
 | `nebula.caSecret` | `nebula-ca` | Name of Secret containing `ca.crt` and `ca.key` |
@@ -79,15 +80,20 @@ Or with ArgoCD — point an Application at this chart.
 
 Each node gets a deterministic Nebula IP derived from a hash of its node name, mapped to the `ip_base.X` range. The init container handles this automatically — no static IP assignment needed.
 
-## OpenShift
+## Platform Support
 
-The chart includes an SCC (Security Context Constraint) binding for the `privileged` SCC, required for `hostNetwork: true` and the TUN device. The ServiceAccount is bound via a ClusterRole/ClusterRoleBinding.
+**OpenShift** (default, `openshift: true`): Creates an SCC ClusterRole/ClusterRoleBinding for the `privileged` SCC, required for `hostNetwork: true` and the TUN device.
+
+**Vanilla Kubernetes / k3s** (`openshift: false`): The SCC resources are skipped. The DaemonSet uses `privileged: true` in the security context, which k3s allows by default. For k8s clusters with PodSecurity admission, the namespace needs the `privileged` label:
+
+```bash
+kubectl label namespace nebula pod-security.kubernetes.io/enforce=privileged
+```
 
 ## Tested On
 
-- OpenShift 4.17 (ROKS on IBM Cloud)
-- Nebula 1.9.5
-- 12-node cluster with full mesh connectivity to 3 external VMs
+- OpenShift 4.17 (ROKS on IBM Cloud) — 12 nodes, full mesh to 3 external VMs
+- Should work on any Kubernetes 1.25+ or k3s (untested, contributions welcome)
 
 ## Related
 
