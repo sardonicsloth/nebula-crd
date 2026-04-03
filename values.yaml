@@ -1,0 +1,26 @@
+namespace: nebula
+
+nebula:
+  version: "1.9.5"
+  image: debian:bookworm-slim
+
+  # CA secret and config ConfigMap (both created by Terraform)
+  caSecret: nebula-ca
+  configMap: nebula-config
+
+  # Firewall (Nebula internal, not OS)
+  firewall:
+    inbound:
+      - { port: "any", proto: "icmp", host: "any" }
+      - { port: "any", proto: "tcp", host: "any" }
+      - { port: "any", proto: "udp", host: "any" }
+    outbound:
+      - { port: "any", proto: "any", host: "any" }
+
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      cpu: 100m
+      memory: 64Mi

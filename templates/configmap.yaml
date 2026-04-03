@@ -1,0 +1,109 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nebula-scripts
+  namespace: {{ .Values.namespace }}
+data:
+  init.sh: |
+    #!/bin/bash
+    set -euo pipefail
+
+    # These come from envFrom (Terraform ConfigMap — lowercase keys)
+    : "${lighthouse_public_addr:?must be set}"
+    : "${lighthouse_nebula_ip:?must be set}"
+    : "${network_cidr:?must be set}"
+    : "${ip_base:?must be set}"
+    : "${ip_start:?must be set}"
+    NEBULA_VERSION="${NEBULA_VERSION:-{{ .Values.nebula.version }}}"
+
+    # Download nebula binary if not already present
+    if [ ! -f /opt/nebula/nebula ]; then
+      echo "Downloading Nebula v${NEBULA_VERSION}..."
+      apt-get update -qq && apt-get install -y -qq curl > /dev/null 2>&1
+      curl -sSL "https://github.com/slackhq/nebula/releases/download/v${NEBULA_VERSION}/nebula-linux-amd64.tar.gz" \
+        | tar xz -C /opt/nebula/
+      chmod +x /opt/nebula/nebula /opt/nebula/nebula-cert
+      echo "Nebula v${NEBULA_VERSION} installed"
+    fi
+
+    # Derive a unique IP from the node name
+    # Hash the node name to a stable number, then map to IP range
+    NODE_HASH=$(echo -n "$NODE_NAME" | md5sum | cut -c1-8)
+    NODE_HASH_DEC=$((16#${NODE_HASH}))
+    NODE_INDEX=$(( (NODE_HASH_DEC % 240) + ip_start ))
+    NEBULA_IP="${ip_base}.${NODE_INDEX}"
+
+    echo "Node: $NODE_NAME → Nebula IP: ${NEBULA_IP}/${network_cidr}"
+
+    # Sign a certificate for this node if one doesn't exist
+    if [ ! -f /etc/nebula/node.crt ]; then
+      echo "Signing certificate for $NODE_NAME (${NEBULA_IP}/${network_cidr})"
+      /opt/nebula/nebula-cert sign \
+        -ca-crt /etc/nebula/ca/ca.crt \
+        -ca-key /etc/nebula/ca/ca.key \
+        -name "$NODE_NAME" \
+        -ip "${NEBULA_IP}/${network_cidr}" \
+        -out-crt /etc/nebula/node.crt \
+        -out-key /etc/nebula/node.key
+    else
+      echo "Certificate already exists for $NODE_NAME"
+    fi
+
+    # Template the config
+    cat > /etc/nebula/config.yml << CONF
+    pki:
+      ca: /etc/nebula/ca/ca.crt
+      cert: /etc/nebula/node.crt
+      key: /etc/nebula/node.key
+
+    static_host_map:
+      "${lighthouse_nebula_ip}": ["${lighthouse_public_addr}"]
+
+    lighthouse:
+      am_lighthouse: false
+      hosts:
+        - "${lighthouse_nebula_ip}"
+
+    listen:
+      host: 0.0.0.0
+      port: 4242
+
+    punchy:
+      punch: true
+      respond: true
+
+    relay:
+      am_relay: false
+      use_relays: true
+
+    tun:
+      dev: neb0
+      drop_local_broadcast: false
+      drop_multicast: false
+      tx_queue: 500
+      mtu: 1300
+
+    firewall:
+      conntrack:
+        tcp_timeout: 120h
+        udp_timeout: 3m
+        default_timeout: 10m
+        max_connections: 100000
+
+      outbound:
+    {{- range .Values.nebula.firewall.outbound }}
+        - port: {{ .port | quote }}
+          proto: {{ .proto }}
+          host: {{ .host }}
+    {{- end }}
+
+      inbound:
+    {{- range .Values.nebula.firewall.inbound }}
+        - port: {{ .port | quote }}
+          proto: {{ .proto }}
+          host: {{ .host }}
+    {{- end }}
+
+    CONF
+
+    echo "Config written to /etc/nebula/config.yml"

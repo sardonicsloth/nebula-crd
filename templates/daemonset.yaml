@@ -1,0 +1,94 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: nebula
+  namespace: {{ .Values.namespace }}
+  labels:
+    app.kubernetes.io/name: nebula
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: nebula
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: nebula
+    spec:
+      hostNetwork: true
+      serviceAccountName: nebula
+      tolerations:
+      - operator: Exists
+      initContainers:
+      - name: init
+        image: {{ .Values.nebula.image }}
+        command: ["/bin/bash", "/scripts/init.sh"]
+        env:
+        - name: NODE_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: spec.nodeName
+        envFrom:
+        - configMapRef:
+            name: {{ .Values.nebula.configMap }}
+        volumeMounts:
+        - name: scripts
+          mountPath: /scripts
+          readOnly: true
+        - name: ca
+          mountPath: /etc/nebula/ca
+          readOnly: true
+        - name: nebula-config
+          mountPath: /etc/nebula
+        - name: nebula-bin
+          mountPath: /opt/nebula
+        securityContext:
+          runAsUser: 0
+      containers:
+      - name: nebula
+        image: {{ .Values.nebula.image }}
+        command: ["/opt/nebula/nebula", "-config", "/etc/nebula/config.yml"]
+        securityContext:
+          privileged: true
+          capabilities:
+            add: ["NET_ADMIN"]
+        resources:
+          requests:
+            cpu: {{ .Values.nebula.resources.requests.cpu }}
+            memory: {{ .Values.nebula.resources.requests.memory }}
+          limits:
+            cpu: {{ .Values.nebula.resources.limits.cpu }}
+            memory: {{ .Values.nebula.resources.limits.memory }}
+        volumeMounts:
+        - name: ca
+          mountPath: /etc/nebula/ca
+          readOnly: true
+        - name: nebula-config
+          mountPath: /etc/nebula
+        - name: nebula-bin
+          mountPath: /opt/nebula
+        - name: tun
+          mountPath: /dev/net/tun
+        livenessProbe:
+          exec:
+            command:
+            - /bin/sh
+            - -c
+            - "ping -c 1 -W 5 {{ (index .Values.nebula.firewall.inbound 0).host | default "10.88.0.1" }} || true"
+          initialDelaySeconds: 30
+          periodSeconds: 60
+      volumes:
+      - name: scripts
+        configMap:
+          name: nebula-scripts
+          defaultMode: 0755
+      - name: ca
+        secret:
+          secretName: {{ .Values.nebula.caSecret }}
+      - name: nebula-config
+        emptyDir: {}
+      - name: nebula-bin
+        emptyDir: {}
+      - name: tun
+        hostPath:
+          path: /dev/net/tun
+          type: CharDevice
